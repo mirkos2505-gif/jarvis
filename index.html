@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis</title>
+<style>
+:root{--bg:#050b14;--ink:#d8f3ff;--dim:#6f93a8;--cy:#3fd8ff;--line:#143650;--panel:#0a1a2a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(ellipse at 50% 12%,#0d2a40,var(--bg) 62%);color:var(--ink);font:17px/1.45 "Avenir Next",system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{flex:none;text-align:center;padding:6px 16px 0;position:relative}
+h1{margin:0;font-weight:200;font-size:26px;letter-spacing:.12em}
+#gear{position:absolute;right:14px;top:10px;background:none;border:1px solid var(--line);color:var(--dim);border-radius:10px;padding:6px 10px;font-size:15px}
+.hud{position:relative;width:132px;height:132px;margin:10px auto 2px}
+.arc,.core{position:absolute;border-radius:50%}
+.arc{inset:0;background:conic-gradient(transparent 0 55%,var(--cy) 55% 58%,transparent 58% 74%,var(--cy) 74% 90%,transparent 90%);-webkit-mask:radial-gradient(circle,transparent 54px,#000 55px 60px,transparent 61px);mask:radial-gradient(circle,transparent 54px,#000 55px 60px,transparent 61px);animation:spin 14s linear infinite}
+.core{inset:34px;background:radial-gradient(circle,#e8fbff 0,var(--cy) 32%,#0b4a66 68%,transparent 70%);opacity:.5;transition:opacity .3s}
+[data-s=listening] .core,[data-s=speaking] .core{opacity:1;animation:beat 1s ease-in-out infinite}
+[data-s=speaking] .core{animation-duration:.55s}
+[data-s=thinking] .arc{animation-duration:1.6s}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes beat{50%{transform:scale(1.18)}}
+@media (prefers-reduced-motion:reduce){.arc,.core{animation:none!important}}
+#status{text-align:center;color:var(--dim);font-size:14px;min-height:20px;padding:0 16px}
+#log{flex:1;overflow-y:auto;padding:10px 16px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+.m{max-width:88%;padding:9px 13px;border-radius:14px;white-space:pre-wrap}
+.j{align-self:flex-start;background:var(--panel);border-left:3px solid var(--cy)}
+.u{align-self:flex-end;background:#12324a;color:#fff}
+form{flex:none;display:flex;gap:10px;padding:10px 14px 12px;border-top:1px solid var(--line)}
+input,button{font:inherit}
+#q{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:14px;padding:12px 14px;font-size:17px}
+#mic{width:56px;height:56px;border-radius:50%;border:2px solid var(--cy);background:var(--panel);color:var(--cy);font-size:24px;flex:none}
+[data-s=listening] #mic{background:var(--cy);color:var(--bg)}
+#go{background:none;border:1px solid var(--line);color:var(--cy);border-radius:14px;padding:0 14px}
+#set{position:fixed;inset:0;background:rgba(2,6,12,.92);display:none;padding:calc(env(safe-area-inset-top) + 24px) 20px 20px;overflow:auto}
+#set.on{display:block}
+#set label{display:block;margin:14px 0 6px;color:var(--dim);font-size:15px}
+#set input{width:100%}
+#set p{color:var(--dim);font-size:14px}
+#set button{margin:16px 10px 0 0;padding:11px 18px;border-radius:12px;border:1px solid var(--cy);background:none;color:var(--cy)}
+</style>
+</head>
+<body data-s="">
+<header>
+  <h1>Jarvis</h1>
+  <button id="gear" type="button">Impostazioni</button>
+  <div class="hud"><i class="arc"></i><i class="core"></i></div>
+  <div id="status">Pronto</div>
+</header>
+<div id="log" aria-live="polite"></div>
+<form id="f">
+  <input id="q" type="text" placeholder="Scrivi qui o tocca il microfono" autocomplete="off" enterkeyhint="send">
+  <button id="go" type="submit">Invia</button>
+  <button id="mic" type="button" aria-label="Parla">●</button>
+</form>
+<div id="set">
+  <h2 style="font-weight:300;margin:0">Impostazioni</h2>
+  <label for="key">Chiave Gemini (resta solo su questo iPad)</label>
+  <input id="key" type="password" autocomplete="off">
+  <label for="model">Modello</label>
+  <input id="model" type="text">
+  <p>Posizione e microfono vanno consentiti quando Safari lo chiede.</p>
+  <button id="save" type="button">Salva</button><button id="close" type="button">Chiudi</button>
+  <button id="wipe" type="button">Cancella la lista</button>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const S={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v===null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let todos=S.get('todos',[]),timers=S.get('timers',[]),hist=[],ac=null;
+const handles={};
+
+function setState(s,txt){document.body.dataset.s=s;$('#status').textContent=txt||({'':'Pronto',listening:'Ti ascolto…',thinking:'Elaboro…',speaking:'Parlo…'})[s];}
+function add(role,text){const d=document.createElement('div');d.className='m '+(role==='u'?'u':'j');d.textContent=text;$('#log').appendChild(d);$('#log').scrollTop=1e9;}
+function say(text){
+  add('j',text);
+  if(!('speechSynthesis' in window)){setState('');return}
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text.replace(/[*_#`]/g,''));
+  u.lang='it-IT';u.rate=1.02;
+  const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('it'));
+  if(v)u.voice=v;
+  u.onstart=()=>setState('speaking');
+  u.onend=u.onerror=()=>setState('');
+  speechSynthesis.speak(u);
+}
+function beep(){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  [0,.35,.7].forEach(t=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.2);});}catch(e){}
+}
+
+/* Timer e sveglie: restano attivi finché la pagina è aperta */
+function arm(t){
+  const ms=t.at-Date.now();
+  handles[t.id]=setTimeout(()=>fire(t),Math.max(ms,0));
+}
+function fire(t){
+  timers=timers.filter(x=>x.id!==t.id);S.set('timers',timers);delete handles[t.id];
+  beep();say(t.label+' — è il momento.');
+}
+function addTimer(at,label){
+  const t={id:Date.now()+Math.random(),at,label};timers.push(t);S.set('timers',timers);arm(t);
+}
+timers.forEach(arm);
+
+function parseDur(t){
+  if(/mezz.?ora/.test(t))return 30*60e3;
+  const m=t.match(/(\d+)\s*(second|minut|or)/);
+  if(m){const n=+m[1],u=m[2];return n*(u==='second'?1e3:u==='minut'?60e3:3600e3)}
+  const w=t.match(/\b(un|una)\s+(minut|or)/);
+  if(w)return w[2]==='minut'?60e3:3600e3;
+  return 0;
+}
+function fmt(ms){const s=Math.round(ms/1e3);if(s<90)return s+' secondi';if(s<5400)return Math.round(s/60)+' minuti';return (s/3600).toFixed(1).replace('.',',')+' ore';}
+
+const WMO=c=>c===0?'sereno':c<=3?'parzialmente nuvoloso':c<=48?'nebbia':c<=57?'pioggerella':c<=67?'pioggia':c<=77?'neve':c<=82?'rovesci':'temporale';
+async function meteo(){
+  const p=await new Promise((ok,ko)=>navigator.geolocation.getCurrentPosition(ok,ko,{timeout:12000}));
+  const {latitude:a,longitude:b}=p.coords;
+  const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+a+'&longitude='+b+'&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1');
+  const j=await r.json(),c=j.current,d=j.daily;
+  return 'Ora ci sono '+Math.round(c.temperature_2m)+' gradi, '+WMO(c.weather_code)+'. Oggi minima '+Math.round(d.temperature_2m_min[0])+', massima '+Math.round(d.temperature_2m_max[0])+', probabilità di pioggia '+d.precipitation_probability_max[0]+' per cento.';
+}
+
+async function ask(q){
+  const key=S.get('key','');
+  if(!key)return 'Prima inserisci la chiave Gemini nelle impostazioni.';
+  hist.push({role:'user',parts:[{text:q}]});
+  const sys='Sei Jarvis, assistente personale elegante, preciso e con un filo di ironia. Rispondi sempre in italiano, in massimo tre frasi brevi, senza elenchi né markdown, perché la risposta viene letta ad alta voce. Oggi è '+new Date().toLocaleString('it-IT',{dateStyle:'full',timeStyle:'short'})+'.';
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+S.get('model','gemini-flash-latest')+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:hist.slice(-12)})});
+  const j=await r.json();
+  if(!r.ok){hist.pop();throw new Error((j.error&&j.error.message)||r.status)}
+  const t=((j.candidates||[{}])[0].content||{parts:[]}).parts.map(p=>p.text||'').join('').trim()||'Non ho una risposta.';
+  hist.push({role:'model',parts:[{text:t}]});
+  return t;
+}
+
+async function handle(raw){
+  const text=raw.trim();if(!text)return;
+  add('u',text);setState('thinking');
+  const t=text.toLowerCase();
+  try{
+    let m;
+    if(/che or[ea] (sono|è)|che ora è/.test(t))return say('Sono le '+new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+'.');
+    if(/che giorno|che data|quanti ne abbiamo/.test(t))return say('Oggi è '+new Date().toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'.');
+    if(/meteo|che tempo fa|piove|previsioni/.test(t))return say(await meteo());
+    if(/sveglia/.test(t)&&(m=t.match(/(\d{1,2})(?:\s*(?:e|:|\.)\s*(\d{1,2}))?/))){
+      const d=new Date();d.setHours(+m[1],+(m[2]||0),0,0);if(d<=new Date())d.setDate(d.getDate()+1);
+      addTimer(d.getTime(),'Sveglia');
+      return say('Sveglia impostata per le '+d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+'. Tieni questa pagina aperta.');
+    }
+    if(/timer|conto alla rovescia|tra \d+|fra \d+/.test(t)){
+      const ms=parseDur(t);
+      if(ms){addTimer(Date.now()+ms,'Timer');return say('Timer di '+fmt(ms)+' avviato. Tieni questa pagina aperta.')}
+    }
+    if((m=t.match(/(?:cancella|elimina|togli|rimuovi)\s+(?:il\s+)?(?:promemoria\s+)?(?:numero\s+)?(\d+)/))){
+      const i=+m[1]-1;if(todos[i]){const x=todos.splice(i,1)[0];S.set('todos',todos);return say('Rimosso: '+x+'.')}
+      return say('Non trovo quel numero nella lista.');
+    }
+    if(/svuota.*lista/.test(t)){todos=[];S.set('todos',todos);return say('Lista svuotata.')}
+    if((m=text.match(/^(?:ricordami(?:\s+di)?|aggiungi(?:\s+alla\s+lista)?|segna)\s+(.+?)(?:\s+alla\s+lista)?$/i))){
+      todos.push(m[1]);S.set('todos',todos);return say('Annotato: '+m[1]+'. Hai '+todos.length+(todos.length===1?' voce':' voci')+' in lista.');
+    }
+    if(/lista|cosa devo fare|promemoria|da fare/.test(t)){
+      return say(todos.length?'Hai in lista: '+todos.map((x,i)=>(i+1)+', '+x).join('. ')+'.':'La lista è vuota.');
+    }
+    say(await ask(text));
+  }catch(e){
+    say('Problema: '+(e.message||e)+'.');
+  }
+}
+
+/* Voce */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function listen(){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();}catch(e){}
+  if(!SR){add('j','Il riconoscimento vocale non è disponibile. Apri la pagina in Safari oppure scrivi.');return}
+  if('speechSynthesis' in window)speechSynthesis.cancel();
+  const r=new SR();r.lang='it-IT';r.interimResults=false;r.maxAlternatives=1;
+  let got=false;
+  r.onstart=()=>setState('listening');
+  r.onresult=e=>{got=true;handle(e.results[0][0].transcript)};
+  r.onerror=e=>{got=true;setState('');add('j','Microfono non disponibile ('+e.error+'). Controlla i permessi di Safari.')};
+  r.onend=()=>{if(!got)setState('')};
+  r.start();
+}
+$('#mic').onclick=()=>document.body.dataset.s==='listening'?setState(''):listen();
+$('#f').onsubmit=e=>{e.preventDefault();const v=$('#q').value;$('#q').value='';handle(v)};
+
+/* Impostazioni */
+$('#gear').onclick=()=>{$('#key').value=S.get('key','');$('#model').value=S.get('model','gemini-flash-latest');$('#set').classList.add('on')};
+$('#close').onclick=()=>$('#set').classList.remove('on');
+$('#save').onclick=()=>{S.set('key',$('#key').value.trim());S.set('model',$('#model').value.trim()||'gemini-flash-latest');$('#set').classList.remove('on');add('j','Impostazioni salvate.')};
+$('#wipe').onclick=()=>{todos=[];S.set('todos',todos);add('j','Lista cancellata.')};
+
+if('speechSynthesis' in window)speechSynthesis.getVoices();
+add('j',S.get('key','')?'Buongiorno. Sono Jarvis. Come posso aiutarti?':'Buongiorno. Sono Jarvis. Per cominciare, apri Impostazioni e inserisci la chiave Gemini.');
+</script>
+</body>
+</html>
